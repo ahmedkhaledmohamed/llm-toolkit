@@ -94,7 +94,7 @@ def binding_hash(settings):
 
 
 class Queue:
-    def __init__(self, settings):
+    def __init__(self, settings, timeout=10):
         self.settings, self.root = settings, Path(settings["state_directory"])
         current = self.root
         while current != current.parent:
@@ -111,7 +111,7 @@ class Queue:
             raise ReviewError("Queue database must have mode 0600")
         previous = os.umask(0o077)
         try:
-            self.db = sqlite3.connect(database, timeout=10)
+            self.db = sqlite3.connect(database, timeout=timeout)
         finally:
             os.umask(previous)
         self.db.row_factory = sqlite3.Row
@@ -123,6 +123,9 @@ class Queue:
                 payload TEXT,version TEXT,status TEXT,approved_at TEXT,updated_at TEXT,snooze_until TEXT);
             CREATE TABLE IF NOT EXISTS receipts(id INTEGER PRIMARY KEY,proposal_id TEXT,version TEXT,
                 action TEXT,at TEXT,detail TEXT);
+            CREATE TABLE IF NOT EXISTS artifact_events(id TEXT PRIMARY KEY,payload TEXT,
+                first_observed TEXT,last_observed TEXT,observations INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS artifact_receipts(id TEXT PRIMARY KEY,event_id TEXT);
         """)
         identity = encoded({"domain": settings["domain"], "owner": settings["owner"], "workspace": settings["workspace"]})
         with self.db:

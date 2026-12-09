@@ -1,10 +1,67 @@
 # Activity review queue
 
-Capture selected pull-request facts in a private local queue, prepare document changes, and review the exact text before applying. This standalone Python 3.9+ tool uses only the standard library, Git and an already authorized `gh` CLI. It never creates credentials, commits, pushes, merges, sends messages or changes a hosted document.
+Capture selected pull-request candidates and metadata-only artifact outcomes in a private local queue, prepare document changes, and review the exact text before applying. This standalone Python 3.9+ tool uses only the standard library, Git and an already authorized `gh` CLI. It never creates credentials, commits, pushes, merges, sends messages or changes a hosted document.
+
+
+## Runtime capture, document updates and browser outcomes
+
+The original Cursor PR-only preview does not observe Codex or document/browser work. Current previews support separate local Codex and Cursor contracts. No transcripts, prompts, thoughts, document bodies, raw tool payloads or browser history are stored or scanned. Hosted/cloud tools that do not emit these local events remain outside this adapter.
+
+Google Docs capture is opt-in. Add reviewed source/account bindings to the private configuration using your own domain, account and actual connection names:
+
+```json
+{
+  "artifact_sources": [
+    {"kind":"google-doc", "domain":"work", "account":"example@company.example",
+     "hosts":["docs.google.com"], "mcp_tools":["mcp__workspace__execute_write"]},
+    {"kind":"web", "domain":"work", "account":"example@company.example",
+     "hosts":["hub.company.example"], "mcp_tools":[]}
+  ],
+  "capture_runtimes": ["cursor", "codex"]
+}
+```
+
+Before a supported document write, call `gmail.get_profile` through the same connection's corresponding `execute_read` tool. A matching account receipt is valid for one hour in this workspace only. A failed, mismatched or expired receipt prevents automatic document capture. The adapter supports `gdocs.create_document` and `gdocs.update_document`; updates need an applied edit and matching document identity. Partial, failed, no-op and read-only results are excluded. Other services need a separate adapter or explicit outcome handoff. The configured account/domain is policy, not inferred from a Google URL.
+
+Receipts retain the document URL and action. They are observations of runtime results, not an independently verified document revision, proof of document ownership, measured impact or approval to publish. Duplicate tool events are deduplicated using hashes; distinct writes aggregate by artifact and local review day. Raw session/tool IDs are not stored.
+
+Preview and install the native project configuration:
+
+```sh
+python3 activity_review.py --config /PRIVATE/config.json hook-preview --runtime codex
+python3 setup_activity_review.py hooks --config /PRIVATE/config.json \
+  --workspace-root /ORIGINATING/WORKSPACE --runtime codex
+```
+
+The installer previews by default; add `--apply` after reviewing the full configuration. Repeat with `--runtime cursor` for that editor. It preserves unrelated gates, privately backs up existing hooks, refuses to rewrite tracked hook files and adds local Git exclusions for untracked generated files. Capture installation does not enable the separate blocking worktree guard, change global hooks or enable scheduling.
+
+**Codex native trust is separate.** Review the exact definitions in `/hooks` or Settings → Hooks. Do not bypass trust or set trusted hashes manually. A listed hook can be skipped until trusted. Independently opened worktrees require their own hook files; `capture_runtimes` opts the workspace's `worktree-add` helper into preparing them. Tracked/custom conflicts are reported without discarding the created worktree. Native trust review can still be needed per project. Existing worktrees are untouched; install into a selected nested worktree with the same explicit `hooks` command.
+
+Use `status` to check per-runtime received/accepted counts, last-seen time and a fixed ignore reason. A controlled native tool call must advance the counter, followed by a real authorized outcome that creates the expected candidate/receipt. Replay tests and `enabled: true` are not proof of native delivery. Out-of-workspace events cannot write activity, identity or health state. Hook database waits are bounded and capture fails open.
+
+```sh
+python3 activity_review.py --config /PRIVATE/config.json status
+python3 activity_review.py --config /PRIVATE/config.json review
+```
+
+Session-start context reminds agents to use an explicit handoff after authorized browser changes and verified account/readback:
+
+```sh
+python3 activity_review.py --config /PRIVATE/config.json record-outcome \
+  --kind web --url https://hub.company.example/#topics/TOPIC-1 \
+  --account example@company.example --action updated \
+  --receipt browser-update-1 --workspace-root /ORIGINATING/WORKSPACE
+```
+
+Use `--kind google-doc` for a Google Docs browser update. Reuse the receipt key only when retrying that same outcome. This records an agent assertion, not native capture. It never parses arbitrary browser JavaScript. Merely discussed work, failed writes and another workspace's activity must not be recorded. Credentials and unsafe URLs are refused; web query strings are removed.
+
+**Artifact outcomes are local review metadata. They are not included in the Work Hub PR-only `activity-review-v1` packet.** Hosted transfer and source verification remain separate integrations. No receipt imports, approves, applies, schedules or publishes anything. Pinned bootstrap profiles continue to install their selected older component until that activity-engine revision is separately reviewed and repinned.
+
+Runtime contracts: [Codex hooks](https://developers.openai.com/codex/hooks) and [Cursor hooks](https://cursor.com/docs/agent/hooks), consulted 9 December 2026. Codex shell capture uses `PostToolUse`/`Bash`, including nested unified-exec calls from code mode; configured MCP wrappers use `PostToolUse`. Cursor uses `afterShellExecution` and `afterMCPExecution`. Shell capture is asynchronous in Codex; identity/document receipts stay ordered. Session-start context uses each runtime's own output schema. No handlers run on prompts, thoughts or conversation completion text.
 
 ## Reproduce this tool in another environment
 
-An owner-specific bootstrap can coordinate the pinned component repositories, skills and local bindings. Otherwise use `setup_activity_review.py` for a standalone, offline-capable installation. This source add-on is not included by `pip install llm-toolkit`; its installer must be present in the exact reviewed source revision you select. The initial file-permission model supports macOS/Linux, the event adapter targets Cursor, and scheduled-job previews target macOS launchd. Other runtime/platform parity is unverified.
+An owner-specific bootstrap can coordinate the pinned component repositories, skills and local bindings. Otherwise use `setup_activity_review.py` for a standalone, offline-capable installation. This source add-on is not included by `pip install llm-toolkit`; its installer must be present in the exact reviewed source revision you select. The initial file-permission model supports macOS/Linux, the event adapters target local Cursor/Codex, and scheduled-job previews target macOS launchd. Other runtime/platform parity is unverified.
 
 Prepare a bundle from reviewed committed sources on a machine with access to them:
 
@@ -47,7 +104,7 @@ Doctor checks installed hashes, executable availability and configuration only. 
 
 Use a separate configuration and state directory for each originating Cursor workspace, work/personal domain and source account. Capture requires the configured canonical workspace roots or real nested Git worktree roots inside them. Missing roots, ordinary unregistered subfolders, another workspace and mixed root sets are rejected before creating state. Changing the shell working directory does not change the originating workspace. A queue cannot be reopened under another workspace/domain/account, stored inside Git, or reached through symlinks. Its directory/database require private permissions. Configure `source_hosts` for the intended domain/account, or use explicit `repositories` as a narrower allowlist. Source hosts permit candidate capture without mapping every repository to a document; repository entries add explicit destination routing. Hosts outside that policy are skipped, even when their commands originated in this workspace. They are never forwarded into another workspace queue. Classification is your reviewed policy: the tool cannot determine an employer's information policy from repository visibility. Do not combine personal and work hosts in a single-domain queue.
 
-Hooks initially record only unverified PR URL candidates. The source reader checks the authenticated login before requesting PR metadata and only verifies PRs authored by that login. Unverified candidates cannot become document proposals. It makes fixed GET requests for title, URL, head revision, open/closed/merged state, draft flag and update timestamp. It does not read PR bodies, code, comments, prompts, environment files or browser history. An open or merged PR is evidence of PR activity; it does not establish deployment, delivery or impact.
+PR capture initially records only unverified PR URL candidates. The source reader checks the authenticated login before requesting PR metadata and only verifies PRs authored by that login. Unverified candidates cannot become document proposals. It makes fixed GET requests for title, URL, head revision, open/closed/merged state, draft flag and update timestamp. It does not read PR bodies, code, comments, prompts, environment files or browser history. An open or merged PR is evidence of PR activity; it does not establish deployment, delivery or impact.
 
 Work destinations allow only `work-private`. Personal destinations allow `personal-private` or `public`; public approval additionally requires an explicit sanitization review. A work queue cannot export to a public destination. Personal packets cannot use the work review interface. Do not attach work accounts or work repository mappings to a personal queue.
 
@@ -100,9 +157,9 @@ For work-topic drafts, `export-work` prints a work-only `activity-review-v1` pac
 
 `capture PR_URL --workspace-root /ORIGINATING/ROOT` (or `outcome` with the same arguments) records an explicitly identified authored PR. Repeat `--workspace-root` for each root of a reviewed multi-root window. This explicit CLI path is for agent handoff or a browser-created PR; supply the actual originating window, not the shell command's current directory. It is an intentional capture operation, never account-wide discovery.
 
-`hook` accepts Cursor's `afterShellExecution` JSON with `workspace_roots`, `command` and `output`. It also parses a `postToolUse` Shell envelope with structured `tool_output` containing `exitCode` and `stdout`. Only direct PR create/merge commands with canonical PR URLs are candidates. The shell event has no guaranteed exit code, so the URL remains unverified until an authenticated GET confirms it. Known failed exit codes are skipped. The adapter never reads `transcript_path`, prompts, raw conversation files, thoughts or MCP output; it stores neither commands nor terminal output. A malformed or out-of-workspace event fails open without capture. Only URL metadata is stored and the hook makes no network request.
+`hook --runtime cursor` accepts Cursor shell/MCP envelopes; `hook --runtime codex` accepts Codex `PostToolUse` envelopes with session `cwd`, `tool_input` and `tool_response`. Only direct PR create/merge commands produce PR candidates. An explicit merge URL in the command works even without a URL in stdout; numeric merges also work with an explicit `--repo host/owner/repository` on a configured host. Failed commands are skipped. Cursor's shell event has no guaranteed exit code, so its candidates remain unverified until an authenticated GET. The adapter ignores unknown tool-result shapes and does not read transcript files, prompts or reasoning.
 
-`hook-preview` prints a version-1 Cursor `afterShellExecution` fragment with fail-open behavior. It does not install it. Merge this additively into each intended workspace's `.cursor/hooks.json`, preserving existing hooks and approval gates; do not install it as a global account watcher. Test a real event from the installed runtime before enabling. Wrapped commands, orchestration calls, manual terminal/browser activity and outputs without a PR URL need explicit capture. This adapter is for Cursor desktop events, not a Codex/Claude envelope. The current Cursor documentation was consulted on 8 December 2026 at https://cursor.com/docs/agent/hooks (redirecting to the vendor's current Agents Window hook reference).
+`hook-preview --runtime cursor|codex` prints the selected native schema without installing it. Review and merge capture entries additively, preserving all approval gates; use the explicit `hooks` installer above when appropriate. The Cursor preview also contains the separate worktree guard. Test the selected native runtime after its trust review. Browser/manual terminal actions and missing runtime events need the explicit outcome or PR `capture` handoff; reconciliation cannot discover missed activity.
 
 `reconcile` refreshes **only the PR URLs already observed in this workspace** through fixed PR GET endpoints. It never searches for authored PRs, lists repositories, walks the filesystem, or discovers activity from other workspace sessions. Empty queues make no network requests. Individual failures remain visible and preserve prior evidence. A missed event must be captured explicitly; reconciliation cannot recover an event it never observed. This deliberate limit preserves workspace separation, including when the same repository is used in more than one window.
 

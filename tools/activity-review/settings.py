@@ -10,7 +10,7 @@ from core import ReviewError, repository
 def load(path):
     path = Path(path).expanduser().resolve()
     value = json.loads(path.read_text())
-    allowed = {"version", "enabled", "workspace", "source_hosts", "domain", "owner", "state_directory", "repositories", "destinations", "schedule", "workhub_owner"}
+    allowed = {"version", "enabled", "workspace", "source_hosts", "domain", "owner", "state_directory", "repositories", "destinations", "schedule", "workhub_owner", "artifact_sources", "capture_runtimes"}
     if set(value) - allowed or value.get("version") != 1 or value.get("domain") not in {"work", "personal"}:
         raise ReviewError("Use a single-domain version-1 config without credentials")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}", value.get("owner", "")):
@@ -69,6 +69,29 @@ def load(path):
         if any(name not in targets for name in source.get("destinations", [])):
             raise ReviewError("Unknown destination mapping")
     value["repositories"], value["destinations"] = roots, targets
+    runtimes = value.get("capture_runtimes", [])
+    if not isinstance(runtimes, list) or any(r not in {"cursor", "codex"} for r in runtimes) or len(runtimes) != len(set(runtimes)):
+        raise ReviewError("Choose explicit unique Cursor/Codex worktree capture runtimes")
+    artifacts = value.get("artifact_sources", [])
+    if not isinstance(artifacts, list) or len(artifacts) > 20:
+        raise ReviewError("Choose at most 20 explicit artifact source bindings")
+    seen = set()
+    for entry in artifacts:
+        if (not isinstance(entry, dict) or set(entry) != {"kind", "domain", "account", "hosts", "mcp_tools"}
+                or entry["domain"] != value["domain"] or entry["kind"] not in {"google-doc", "web"}
+                or not isinstance(entry["account"], str) or not re.fullmatch(r"[^\s@]+@[^\s@]+", entry["account"])
+                or not isinstance(entry["hosts"], list) or not 1 <= len(entry["hosts"]) <= 20
+                or any(not isinstance(h, str) or not re.fullmatch(r"[a-z0-9]+(?:[.-][a-z0-9]+)*", h) for h in entry["hosts"])
+                or not isinstance(entry["mcp_tools"], list) or len(entry["mcp_tools"]) > 10
+                or any(not isinstance(t, str) or not re.fullmatch(r"mcp__[A-Za-z0-9_-]+__execute_write", t) for t in entry["mcp_tools"])):
+            raise ReviewError("Artifact source kind, domain, account, hosts and exact MCP tools must be explicit")
+        if (entry["kind"] == "google-doc" and entry["hosts"] != ["docs.google.com"]) or (entry["kind"] == "web" and entry["mcp_tools"]):
+            raise ReviewError("Only the Google Docs adapter accepts native MCP document receipts")
+        for host in entry["hosts"]:
+            key = (entry["kind"], host)
+            if key in seen:
+                raise ReviewError("An artifact kind/host has one account binding per queue")
+            seen.add(key)
     schedule = value.get("schedule", {})
     if set(schedule) - {"enabled", "timezone", "time"}:
         raise ReviewError("Unsupported schedule setting")

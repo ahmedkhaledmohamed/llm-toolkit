@@ -15,8 +15,9 @@ import tempfile
 
 from core import ReviewError, repository
 from settings import load
+from capture import hook_preview
 
-ENGINE = ["activity_review.py", "core.py", "proposals.py", "settings.py", "sources.py", "worktrees.py", "setup_activity_review.py", "README.md", "example.json"]
+ENGINE = ["activity_review.py", "capture.py", "core.py", "proposals.py", "settings.py", "sources.py", "worktrees.py", "setup_activity_review.py", "README.md", "example.json"]
 
 
 def encoded(value):
@@ -142,6 +143,8 @@ def bind(args):
     root = Path(__file__).resolve().parent
     config = safe(args.config)
     state = safe(args.state_directory)
+    if args.runtime not in {"cursor", "codex"}:
+        raise ReviewError("Capture previews support Cursor and Codex; no other runtime adapter is installed")
     if any((parent / ".git").exists() for location in [state, config] for parent in [location, *location.parents]):
         raise ReviewError("Queue state and private configuration must remain outside Git checkouts")
     value = {"version": 1, "enabled": False, "workspace": {"id": args.workspace_id, "roots": [str(Path(args.workspace_root).resolve(strict=True))]},
@@ -152,21 +155,13 @@ def bind(args):
     with tempfile.TemporaryDirectory() as directory:
         temporary = Path(directory) / "config.json"
         temporary.write_bytes(encoded(value))
-        load(temporary)
-        previews = {}
-        for command, filename in [("hook-preview", "cursor-hooks.preview.json"), ("schedule-preview", "launchd.preview.plist")]:
-            result = subprocess.run([sys.executable, str(root / "activity_review.py"), "--config", str(temporary), command], capture_output=True, timeout=30)
-            if result.returncode:
-                raise ReviewError("Cannot prepare runtime previews")
-            if command == "hook-preview":
-                hooks = json.loads(result.stdout)
-                for event, action in [("afterShellExecution", "hook"), ("beforeShellExecution", "guard-worktree")]:
-                    hooks["hooks"][event][0]["command"] = shlex.join([sys.executable, str(root / "activity_review.py"), "--config", str(config), action])
-                previews[filename] = encoded(hooks)
-            else:
-                job = plistlib.loads(result.stdout)
-                job["ProgramArguments"] = [sys.executable, str(root / "activity_review.py"), "--config", str(config), "tick", "--notify"]
-                previews[filename] = plistlib.dumps(job)
+        settings = load(temporary)
+        settings["config_path"] = str(config)
+        previews = {args.runtime + "-hooks.preview.json": encoded(hook_preview(settings, args.runtime, str(root / "activity_review.py")))}
+        job = {"Label": "local.activity-review." + args.workspace_id,
+               "ProgramArguments": [sys.executable, str(root / "activity_review.py"), "--config", str(config), "tick", "--notify"],
+               "StartInterval": 300, "RunAtLoad": True}
+        previews["launchd.preview.plist"] = plistlib.dumps(job)
     files = {config: (encoded(value), 0o600), **{config.parent / name: (data, 0o600) for name, data in previews.items()}}
     skill = root / "skill/activity-review"
     if skill.exists():
@@ -177,7 +172,105 @@ def bind(args):
             if path.is_file():
                 files[Path(args.workspace_root).resolve() / layouts[args.runtime] / "activity-review" / path.relative_to(skill)] = (path.read_bytes(), 0o644)
     return {**write_plan(files, args.apply), "workspace": args.workspace_id, "runtime": args.runtime,
-            "hooks": "previews only; adapters currently target Cursor", "skill": "included" if skill.exists() else "not bundled"}
+            "hooks": "previews only; trust and native event verification are separate", "skill": "included" if skill.exists() else "not bundled"}
+
+
+def install_hooks(args):
+    """Install capture only, preserving unrelated gates and versioned project files."""
+    settings = load(args.config)
+    workspace = safe(args.workspace_root).resolve(strict=True)
+    from core import require_workspace
+    require_workspace(settings, [str(workspace)])
+    path = safe(workspace / (".codex" if args.runtime == "codex" else ".cursor") / "hooks.json")
+    if path.exists() and not path.is_file():
+        raise ReviewError("Hook configuration is not a regular file")
+    original = path.read_bytes() if path.exists() else None
+    current = json.loads(original) if original else ({"hooks": {}} if args.runtime == "codex" else {"version": 1, "hooks": {}})
+    if not isinstance(current, dict) or not isinstance(current.get("hooks"), dict):
+        raise ReviewError("Preserve and review the existing hook schema")
+    preview = hook_preview(settings, args.runtime)
+    def ours(command):
+        try:
+            words = shlex.split(command)
+            return (any(Path(word).name == "activity_review.py" for word in words) and any(a in words for a in ["hook", "session-start"])
+                    and words[words.index("--config") + 1] == settings["config_path"])
+        except (ValueError, IndexError, TypeError):
+            return False
+    for event, additions in preview["hooks"].items():
+        if event == "beforeShellExecution":
+            continue  # Capture installation never enables another blocking guard.
+        existing = current["hooks"].get(event, [])
+        if not isinstance(existing, list):
+            raise ReviewError("Preserve and review the existing hook event")
+        preserved = []
+        for entry in existing:
+            if not isinstance(entry, dict):
+                raise ReviewError("Preserve and review the existing hook entry")
+            if args.runtime == "codex" and isinstance(entry, dict):
+                handlers = entry.get("hooks")
+                if not isinstance(handlers, list) or any(not isinstance(h, dict) for h in handlers):
+                    raise ReviewError("Preserve and review the existing Codex handler schema")
+                remaining = [h for h in handlers if not ours(h.get("command"))]
+                if remaining:
+                    preserved.append({**entry, "hooks": remaining})
+            elif isinstance(entry, dict) and not ours(entry.get("command")):
+                preserved.append(entry)
+        current["hooks"][event] = preserved + additions
+    data = encoded(current)
+    files = {path: (data, 0o600)}
+    exclude_edit = None
+    probe = subprocess.run(["git", "-C", str(workspace), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    if probe.returncode == 0:
+        repository_root = Path(probe.stdout.strip()).resolve(strict=True)
+        relative = str(path.relative_to(repository_root))
+        tracked = subprocess.run(["git", "-C", str(repository_root), "ls-files", "--error-unmatch", "--", relative], capture_output=True)
+        if tracked.returncode == 0:
+            raise ReviewError("Do not rewrite tracked project hooks; review an additive source change separately")
+        exclusion = Path(subprocess.check_output(["git", "-C", str(repository_root), "rev-parse", "--git-path", "info/exclude"], text=True).strip())
+        exclusion = safe(exclusion if exclusion.is_absolute() else repository_root / exclusion)
+        before = exclusion.read_bytes() if exclusion.exists() else b""
+        pattern = "/" + relative
+        after = before if pattern in before.decode().splitlines() else before + (b"\n" if before and not before.endswith(b"\n") else b"") + (pattern + "\n").encode()
+        exclude_edit = (exclusion, before, after)
+    # Prepare a complete additive diff; never silently replace a concurrent edit.
+    result = {"status": "applied" if args.apply else "preview", "path": str(path),
+              "before": json.loads(original) if original else None, "after": current,
+              "trust": "Review the exact definition in Codex /hooks or Settings > Hooks" if args.runtime == "codex" else "Verify a native event in the selected Cursor window",
+              "capture_enabled": settings.get("enabled") is True, "schedule": "unchanged"}
+    if args.apply:
+        if (path.read_bytes() if path.exists() else None) != original:
+            raise ReviewError("Hook configuration changed during preflight")
+        if exclude_edit and (exclude_edit[0].read_bytes() if exclude_edit[0].exists() else b"") != exclude_edit[1]:
+            raise ReviewError("Local Git exclusions changed during preflight")
+        if original:
+            backup = safe(Path(settings["state_directory"]) / "hook-backups")
+            if any((p / ".git").exists() for p in [backup, *backup.parents]):
+                raise ReviewError("Hook backups must stay outside Git")
+            backup.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            if backup.parent.stat().st_mode & 0o077:
+                raise ReviewError("Hook backup state directory must have mode 0700")
+            backup.mkdir(exist_ok=True, mode=0o700)
+            if backup.stat().st_mode & 0o077:
+                raise ReviewError("Hook backups must have mode 0700")
+            backup_file = backup / (args.runtime + "-" + sha(original) + ".json")
+            if not backup_file.exists():
+                write_plan({backup_file: (original, 0o600)}, True)
+        if exclude_edit:
+            exclude_edit[0].parent.mkdir(parents=True, exist_ok=True)
+            exclude_edit[0].write_bytes(exclude_edit[2])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if original is None:
+            write_plan(files, True)
+        else:
+            fd, temporary = tempfile.mkstemp(dir=path.parent)
+            try:
+                with os.fdopen(fd, "wb") as output:
+                    output.write(data)
+                os.replace(temporary, path)
+            finally:
+                if os.path.exists(temporary):
+                    os.unlink(temporary)
+    return result
 
 
 def doctor(args):
@@ -218,9 +311,14 @@ def main():
     diagnostic = commands.add_parser("doctor")
     diagnostic.add_argument("--installation", required=True)
     diagnostic.add_argument("--config")
+    hooks = commands.add_parser("hooks")
+    hooks.add_argument("--config", required=True)
+    hooks.add_argument("--workspace-root", required=True)
+    hooks.add_argument("--runtime", required=True, choices=["cursor", "codex"])
+    hooks.add_argument("--apply", action="store_true")
     args = parser.parse_args()
     try:
-        print(json.dumps({"bundle": bundle, "install": install, "bind": bind, "doctor": doctor}[args.command](args), indent=2))
+        print(json.dumps({"bundle": bundle, "install": install, "bind": bind, "doctor": doctor, "hooks": install_hooks}[args.command](args), indent=2))
         return 0
     except (ReviewError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
         print(json.dumps({"error": str(exc) if isinstance(exc, ReviewError) else "Setup input or dependency unavailable"}), file=sys.stderr)

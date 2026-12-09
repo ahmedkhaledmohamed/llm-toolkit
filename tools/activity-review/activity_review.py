@@ -5,7 +5,6 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import plistlib
-import shlex
 import sqlite3
 import subprocess
 import sys
@@ -14,8 +13,9 @@ from zoneinfo import ZoneInfo
 from core import Queue, ReviewError, require_workspace, run, source_for
 from proposals import apply, approve, export_work, propose, show
 from settings import load
-from sources import GitHub, hook_urls, reconcile
+from sources import GitHub, reconcile
 from worktrees import add_worktree, guard_worktree
+from capture import artifact_review, artifact_source, artifact_url, consume, hook_preview, record_artifact, session_context, LIMIT
 
 
 def due(settings, instant):
@@ -59,8 +59,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ["hook", "guard-worktree", "reconcile", "hook-preview", "schedule-preview"]:
+    for name in ["guard-worktree", "reconcile", "schedule-preview", "status"]:
         commands.add_parser(name)
+    for name in ["hook", "hook-preview", "session-start"]:
+        commands.add_parser(name).add_argument("--runtime", choices=["cursor", "codex"], default="cursor")
+    artifact = commands.add_parser("record-outcome")
+    artifact.add_argument("--kind", choices=["google-doc", "web"], required=True)
+    artifact.add_argument("--url", required=True)
+    artifact.add_argument("--account", required=True)
+    artifact.add_argument("--action", choices=["created", "updated", "reviewed", "completed"], required=True)
+    artifact.add_argument("--receipt", required=True, help="Local idempotency key, stored only as a hash")
+    artifact.add_argument("--workspace-root", action="append", required=True)
     export = commands.add_parser("export-work")
     export.add_argument("--offset", type=int, default=0)
     worktree = commands.add_parser("worktree-add")
@@ -89,15 +98,16 @@ def main():
     try:
         settings = load(args.config)
         if args.command == "hook-preview":
-            command = shlex.join([sys.executable, str(Path(__file__).resolve()), "--config", settings["config_path"], "hook"])
-            guard = shlex.join([sys.executable, str(Path(__file__).resolve()), "--config", settings["config_path"], "guard-worktree"])
-            print(json.dumps({"version": 1, "hooks": {"afterShellExecution": [{"command": command, "matcher": r"^\s*gh\s+pr\s+(create|merge)(\s|$)", "timeout": 5, "failClosed": False}],
-                  "beforeShellExecution": [{"command": guard, "matcher": "git.*worktree.*add", "timeout": 5, "failClosed": True}]}}, indent=2))
+            print(json.dumps(hook_preview(settings, args.runtime), indent=2))
             return 0
         if args.command == "schedule-preview":
             print(plistlib.dumps({"Label": "local.activity-review." + settings["workspace"]["id"], "ProgramArguments": [sys.executable, str(Path(__file__).resolve()), "--config", settings["config_path"], "tick", "--notify"], "StartInterval": 300, "RunAtLoad": True}).decode())
             return 0
-        if args.command in {"hook", "tick", "capture", "outcome", "reconcile", "apply"} and settings.get("enabled") is not True:
+        if args.command == "session-start":
+            event = json.loads(sys.stdin.read(LIMIT))
+            print(json.dumps(session_context(settings, event, args.runtime)))
+            return 0
+        if args.command in {"hook", "tick", "capture", "outcome", "record-outcome", "reconcile", "apply"} and settings.get("enabled") is not True:
             print("{}" if args.command == "hook" else json.dumps({"status": "disabled", "publication": "none"}))
             return 0
         if args.command == "guard-worktree":
@@ -109,30 +119,38 @@ def main():
             return 0
         event = None
         if args.command == "hook":
-            event = json.loads(sys.stdin.read(131072))
+            event = json.loads(sys.stdin.read(LIMIT))
             if not isinstance(event, dict):
                 raise ReviewError("Malformed workspace event")
-            require_workspace(settings, event.get("workspace_roots"))
-            if not hook_urls(event):
-                print("{}")
-                return 0
-        elif args.command in {"capture", "outcome"}:
+            consume(settings, event, args.runtime)
+            print("{}")
+            return 0
+        elif args.command in {"capture", "outcome", "record-outcome"}:
             require_workspace(settings, args.workspace_root)
         queue, provider = Queue(settings), GitHub(settings)
-        if args.command == "hook":
-            for url in hook_urls(event):
-                try:
-                    queue.observe(url, event["workspace_roots"])
-                except ReviewError:
-                    pass
-            output = {}
-        elif args.command in {"capture", "outcome"}:
+        if args.command in {"capture", "outcome"}:
             queue.observe(args.url, args.workspace_root)
             output = {"event": queue.record(provider.pull(args.url))}
         elif args.command == "reconcile":
             output = {"sources": reconcile(queue, provider)}
         elif args.command == "review":
             output = show(queue, args.id)
+            output["artifact_outcomes"] = artifact_review(queue)
+            output["artifact_publication"] = "Metadata observations only; not approved or included in Work Hub PR-only packets"
+        elif args.command == "record-outcome":
+            url = artifact_url(args.kind, args.url)
+            artifact_source(settings, args.kind, url, account=args.account)
+            if not 1 <= len(args.receipt) <= 200 or any(c in args.receipt for c in "\r\n"):
+                raise ReviewError("Choose a short idempotency key")
+            output = {"artifact": record_artifact(queue, {"kind": args.kind, "url": url, "account": args.account,
+                      "action": args.action, "evidence": "explicit agent receipt after readback"}, args.receipt), "publication": "none"}
+        elif args.command == "status":
+            output = {"workspace": settings["workspace"]["id"], "capture_enabled": settings.get("enabled") is True,
+                      "schedule_enabled": settings.get("schedule", {}).get("enabled") is True,
+                      "hook_health": {runtime: queue.meta("hook-health:" + runtime) for runtime in ["cursor", "codex"]},
+                      "PR_candidates": queue.db.execute("SELECT count(*) FROM events").fetchone()[0],
+                      "artifact_outcomes": queue.db.execute("SELECT count(*) FROM artifact_events").fetchone()[0],
+                      "publication": "none"}
         elif args.command == "propose":
             output = {"proposal": propose(queue, args.event, args.destination, Path(args.text_file).read_text() if args.text_file else None)}
         elif args.command == "approve":
@@ -165,7 +183,7 @@ def main():
         if args.command == "guard-worktree":
             print(json.dumps({"permission": "deny", "user_message": str(exc) if isinstance(exc, ReviewError) else "Cannot verify worktree location; use the workspace worktree-add helper."}))
             return 0
-        if args.command == "hook":
+        if args.command in {"hook", "session-start"}:
             print("{}")
             return 0
         print(json.dumps({"error": str(exc) if isinstance(exc, ReviewError) else "Input or dependency unavailable; no publication confirmed"}), file=sys.stderr)
