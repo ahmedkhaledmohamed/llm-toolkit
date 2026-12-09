@@ -6,6 +6,8 @@ LLMs produce great output in markdown. The rest of the world runs on Google Docs
 
 ## Install
 
+**Setting up an agent environment?** Start with [workspace setup](tools/workspace-setup/README.md). You can initialize a local Git setup project and install directly; no pre-existing configuration repo or access to the author’s Personal repo is needed. Adding a remote is optional. That standalone source tool is separate from the package installation below.
+
 ```bash
 pip install llm-toolkit
 ```
@@ -67,6 +69,10 @@ llmtk gdoc list
 ---
 
 ## Standalone agent utilities
+
+### `activity-review` — Workspace-scoped activity proposals
+
+[Activity review setup and usage](tools/activity-review/README.md) covers pinned offline bundles, separate workspace/account bindings, approval-based document proposals and workspace-local worktree controls. It is installed separately from the `llmtk` package. Owner-specific restore profiles can coordinate it; it does not require a PM framework, private content repository or global agent configuration. Capture and scheduling start disabled.
 
 ### `agent-tab` — Coding-agent status in terminal tabs
 

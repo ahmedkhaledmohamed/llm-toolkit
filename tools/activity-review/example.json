@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "enabled": false,
+  "domain": "personal",
+  "owner": "example-user",
+  "state_directory": "/ABSOLUTE/PRIVATE/STATE/activity-review/personal",
+  "repositories": [],
+  "destinations": {},
+  "schedule": {
+    "enabled": false,
+    "timezone": "America/Toronto",
+    "time": "16:30"
+  },
+  "workspace": {
+    "id": "example-workspace",
+    "roots": [
+      "/ABSOLUTE/WORKSPACE/ROOT"
+    ]
+  },
+  "source_hosts": [
+    "code.example.invalid"
+  ]
+}

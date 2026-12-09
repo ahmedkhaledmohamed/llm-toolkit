@@ -1,0 +1,22 @@
+name: Agent setup checks
+on:
+  pull_request:
+    paths: ['tools/workspace-setup/**', 'tools/activity-review/**', '.github/workflows/agent-setup.yml']
+  push:
+    branches: [main]
+    paths: ['tools/workspace-setup/**', 'tools/activity-review/**', '.github/workflows/agent-setup.yml']
+permissions:
+  contents: read
+jobs:
+  offline-setup:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        python: ['3.9', '3.14']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python3 -m unittest discover -s tools/workspace-setup -p 'test_*.py' -v
+      - run: python3 -m unittest discover -s tools/activity-review -p 'test_*.py' -v
