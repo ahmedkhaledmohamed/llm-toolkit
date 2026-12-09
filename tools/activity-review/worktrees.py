@@ -1,7 +1,10 @@
 """Workspace-local worktree targets and a guard for ordinary Git shell commands."""
 from pathlib import Path
+import argparse
+import json
 import re
 import shlex
+import sys
 
 from core import ReviewError, require_workspace, run
 
@@ -58,6 +61,14 @@ def add_worktree(settings, source_root, repository_name, task, branch, base, wor
     target.parent.mkdir(parents=True, exist_ok=True)
     checked_target(settings, str(target))
     run(["git", "worktree", "add", "-b", branch, str(target), "origin/" + base], cwd=source)
+    if settings.get("capture_runtimes"):
+        from setup_activity_review import install_hooks
+        for runtime in settings["capture_runtimes"]:
+            try:
+                install_hooks(argparse.Namespace(config=settings["config_path"], workspace_root=str(target), runtime=runtime, apply=True))
+            except (ReviewError, OSError, ValueError) as exc:
+                # Preserve the valid new worktree even when tracked/custom hooks need review.
+                print(json.dumps({"worktree": str(target), "runtime": runtime, "capture": "needs separate hook review", "reason": str(exc)}), file=sys.stderr)
     return str(target)
 
 
