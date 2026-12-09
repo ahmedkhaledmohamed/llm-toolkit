@@ -2,7 +2,48 @@
 
 Capture selected pull-request facts in a private local queue, prepare document changes, and review the exact text before applying. This standalone Python 3.9+ tool uses only the standard library, Git and an already authorized `gh` CLI. It never creates credentials, commits, pushes, merges, sends messages or changes a hosted document.
 
-## Boundaries
+## Reproduce this tool in another environment
+
+An owner-specific bootstrap can coordinate the pinned component repositories, skills and local bindings. Otherwise use `setup_activity_review.py` for a standalone, offline-capable installation. This source add-on is not included by `pip install llm-toolkit`; its installer must be present in the exact reviewed source revision you select. The initial file-permission model supports macOS/Linux, the event adapter targets Cursor, and scheduled-job previews target macOS launchd. Other runtime/platform parity is unverified.
+
+Prepare a bundle from reviewed committed sources on a machine with access to them:
+
+```sh
+python3 tools/activity-review/setup_activity_review.py bundle \
+  --source /path/to/llm-toolkit --revision REVIEWED_ENGINE_COMMIT \
+  --skill-source /path/to/agent-skills --skill-revision REVIEWED_SKILL_COMMIT \
+  --output /path/to/activity-review-bundle
+```
+
+The command previews by default; add `--apply` to create the bundle. Revisions must be exact 40-character Git commits containing the installer/engine and selected skill. Working-tree edits are not exported. The skill is optional, but when selected its complete directory and supporting resources are included. Preserve the produced bundle directory and reported manifest checksum through a trusted transfer. The archive can be used without Git metadata, source-repository access or an existing Personal/workspace checkout on the destination. Do not execute a transferred installer until the bundle came from your reviewed/trusted source; hashes detect drift relative to that trusted copy, not publisher authenticity.
+
+On the destination, inspect the installation plan, then repeat it with `--apply`:
+
+```sh
+python3 /path/to/activity-review-bundle/setup_activity_review.py install \
+  --bundle /path/to/activity-review-bundle --checksum REVIEWED_BUNDLE_CHECKSUM \
+  --destination /path/to/installed-activity-review
+```
+
+Bind each actual editor workspace separately using a private configuration path outside Git. This example uses fictional account/host values and prepares a disabled Personal queue:
+
+```sh
+python3 /path/to/installed-activity-review/setup_activity_review.py bind \
+  --workspace-root /path/to/Personal --workspace-id personal --domain personal \
+  --owner example-user --source-host code.example.invalid --runtime cursor \
+  --config /private/config/personal/config.json --state-directory /private/state/personal
+```
+
+Again, preview first and add `--apply` only after review. A bundled companion skill installs in the selected workspace's runtime-specific skill directory. Existing differing files stop the entire preflight; local customizations are not replaced. The configuration stays private and disabled; hook/plist files are previews beside it, never active runtime settings or loaded jobs. Use distinct IDs, roots, account/host policy, config and state for Work. `--timezone` and `--review-time` can adapt the local review cadence. Neither account authentication nor source content is copied.
+
+```sh
+python3 /path/to/installed-activity-review/setup_activity_review.py doctor \
+  --installation /path/to/installed-activity-review --config /private/config/personal/config.json
+```
+
+Doctor checks installed hashes, executable availability and configuration only. Authenticate the intended source account separately, review/merge the project hook preview while preserving existing gates, then verify a real event in that workspace before enabling capture. Review a proposed update and its destination before enabling any apply. Scheduling and hosted source adapters remain separate activation steps. Unexpected I/O failure may leave partial new files; inspect before retrying. No setup command starts a daemon, loads a schedule, installs dependencies, modifies global editor settings or publishes an update.
+
+## Workspace and privacy boundaries
 
 Use a separate configuration and state directory for each originating Cursor workspace, work/personal domain and source account. Capture requires the configured canonical workspace roots or real nested Git worktree roots inside them. Missing roots, ordinary unregistered subfolders, another workspace and mixed root sets are rejected before creating state. Changing the shell working directory does not change the originating workspace. A queue cannot be reopened under another workspace/domain/account, stored inside Git, or reached through symlinks. Its directory/database require private permissions. Configure `source_hosts` for the intended domain/account, or use explicit `repositories` as a narrower allowlist. Source hosts permit candidate capture without mapping every repository to a document; repository entries add explicit destination routing. Hosts outside that policy are skipped, even when their commands originated in this workspace. They are never forwarded into another workspace queue. Classification is your reviewed policy: the tool cannot determine an employer's information policy from repository visibility. Do not combine personal and work hosts in a single-domain queue.
 

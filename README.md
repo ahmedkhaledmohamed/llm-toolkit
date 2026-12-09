@@ -68,6 +68,10 @@ llmtk gdoc list
 
 ## Standalone agent utilities
 
+### `activity-review` — Workspace-scoped activity proposals
+
+[Activity review setup and usage](tools/activity-review/README.md) covers pinned offline bundles, separate workspace/account bindings, approval-based document proposals and workspace-local worktree controls. It is installed separately from the `llmtk` package. Owner-specific restore profiles can coordinate it; it does not require a PM framework, private content repository or global agent configuration. Capture and scheduling start disabled.
+
 ### `agent-tab` — Coding-agent status in terminal tabs
 
 [Agent terminal badges](tools/agent-tab/README.md) adds working, needs-input, failed and finished indicators to Cursor/VS Code terminal titles for Claude Code, Codex CLI and Cursor CLI. It is a standalone Python script with no third-party dependencies, installed separately from the `llmtk` package.

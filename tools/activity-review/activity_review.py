@@ -91,7 +91,7 @@ def main():
         if args.command == "hook-preview":
             command = shlex.join([sys.executable, str(Path(__file__).resolve()), "--config", settings["config_path"], "hook"])
             guard = shlex.join([sys.executable, str(Path(__file__).resolve()), "--config", settings["config_path"], "guard-worktree"])
-            print(json.dumps({"version": 1, "hooks": {"afterShellExecution": [{"command": command, "timeout": 5, "failClosed": False}],
+            print(json.dumps({"version": 1, "hooks": {"afterShellExecution": [{"command": command, "matcher": r"^\s*gh\s+pr\s+(create|merge)(\s|$)", "timeout": 5, "failClosed": False}],
                   "beforeShellExecution": [{"command": guard, "matcher": "git.*worktree.*add", "timeout": 5, "failClosed": True}]}}, indent=2))
             return 0
         if args.command == "schedule-preview":
