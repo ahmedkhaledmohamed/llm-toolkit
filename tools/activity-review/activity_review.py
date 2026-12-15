@@ -127,7 +127,8 @@ def main():
             return 0
         elif args.command in {"capture", "outcome", "record-outcome"}:
             require_workspace(settings, args.workspace_root)
-        queue, provider = Queue(settings), GitHub(settings)
+        queue = Queue(settings, read_only=args.command == "status")
+        provider = None if args.command == "status" else GitHub(settings)
         if args.command in {"capture", "outcome"}:
             queue.observe(args.url, args.workspace_root)
             output = {"event": queue.record(provider.pull(args.url))}

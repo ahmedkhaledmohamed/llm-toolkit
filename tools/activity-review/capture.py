@@ -215,6 +215,8 @@ def record_artifact(queue, item, receipt_key):
 
 def health(queue, runtime, accepted, reason):
     value = queue.meta("hook-health:" + runtime, {"received": 0, "accepted": 0})
+    reasons = value.setdefault("reasons", {})
+    reasons[reason] = reasons.get(reason, 0) + 1
     value.update(received=value["received"] + 1, accepted=value["accepted"] + accepted, last_seen=now(), last_reason=reason)
     with queue.db:
         queue.set_meta("hook-health:" + runtime, value)

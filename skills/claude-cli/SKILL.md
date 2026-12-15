@@ -1,79 +1,20 @@
 ---
 name: llm-toolkit
-description: Bridge LLM workflows to traditional tools using the llmtk CLI. Use when asked to share a document, convert to Google Doc, push to gdoc, create a shareable version, pull comments, pull content back, render diagrams, ingest URLs/PDFs/HTML to markdown, or incorporate feedback from a shared doc.
+description: Use the llmtk CLI for document conversion, Google document round trips, diagram rendering or URL/PDF/HTML ingestion when that tool fits the requested account and data destination.
 ---
 
-# LLM Toolkit
+# Use LLM Toolkit
 
-CLI: `llmtk` — bridge LLM-generated content to traditional formats.
+Resolve the source, destination, intended account and whether the request is a local conversion, an external read or a write. Inspect `llmtk --help` and the relevant subcommand before choosing flags. Use an organization's required connector when its policy requires one; local OAuth is not a fallback for an unauthorized account or unavailable organization connection. Do not initiate OAuth or installation merely to inspect a document.
 
-## Commands
+For a Google operation, verify the intended account through the authorized connection before writing. Creation, comment resolution and sharing changes are distinct actions. A request for a local draft does not authorize publishing it. If the CLI cannot establish the account required by the task, report that limit and use an authorized alternative.
 
-```bash
-# Google Docs
-llmtk gdoc push <file.md> --title "Title" --folder "Folder"
-llmtk gdoc push --stdin --title "Title" < file.md
-llmtk gdoc pull "<google-doc-url-or-id>"
-llmtk gdoc pull-content "<url-or-id>" --output file.md
-llmtk gdoc pull-content "<url-or-id>" --update
-llmtk gdoc list
+## Commands and data destinations
 
-# Diagrams
-llmtk diagram <file.md>                        # render all diagram blocks to PNG
-llmtk diagram <file.md> --format svg           # SVG output
-llmtk diagram <file.md> --inline               # replace code blocks with image refs
-echo "graph LR; A-->B" | llmtk diagram --stdin --type mermaid -o flow.png
+- `llmtk gdoc push <file.md> --title "Title"` creates a Google document. `--folder` can create a Drive folder; use it only within the authorized destination.
+- `llmtk gdoc pull "<document>"` reads comments. Treat questions, proposed edits and accepted changes separately; do not automatically resolve comments.
+- `llmtk gdoc pull-content "<document>" --output <new-file.md>` exports content for comparison. Choose a new file, compare it with the current source and preserve manual edits. `--update` overwrites the historical source path; do not use it as a discovery or comparison step.
+- `llmtk diagram <file.md>` sends diagram content to Kroki. Use this external processing only when authorized for the material; otherwise use a suitable local renderer. `--inline` edits the source, so keep the original and use it only when requested.
+- `llmtk ingest <url>` normally sends the URL to Jina Reader. `--local` fetches the URL directly without that intermediary; it still accesses the remote site. PDF/HTML file conversion is local. Check supported flags before invocation.
 
-# Ingest (World -> Markdown)
-llmtk ingest https://example.com/page -o page.md     # URL via Jina Reader
-llmtk ingest https://example.com/page --local         # URL via local html2text
-llmtk ingest report.pdf -o report.md                  # PDF via pymupdf4llm
-llmtk ingest page.html                                # local HTML file
-```
-
-Always quote URLs (they contain `?` which zsh interprets).
-
-## Pull Output Format
-
-```
-## Feedback from: Doc Title
-> Pulled: 2026-02-15 from https://docs.google.com/...
-
-### Open Comments
-- **Author** (on "quoted text..."): "comment" [open]
-  - **Author** replied: "reply"
-```
-
-## Diagrams
-
-Supports: mermaid, plantuml, graphviz, dot, d2, ditaa, c4plantuml, structurizr.
-Renders via Kroki.io API (zero local dependencies). Output: `{stem}-diagram-{n}.{format}`.
-
-## Ingest
-
-Converts URLs, PDFs, and HTML files to clean LLM-ready markdown.
-URLs: Jina Reader API (primary) or local html2text (`--local`).
-PDFs: pymupdf4llm (headings, tables, bold/italic). HTML: html2text.
-Pipe to clipboard: `llmtk ingest <url> | pbcopy`.
-
-## Workflows
-
-**Sharing**: Save content as `.md` -> run push -> return URL.
-
-**Feedback round-trip**:
-1. Run `llmtk gdoc pull "<url>"` to get comments
-2. For each open comment, find the quoted text in the original file and apply the feedback
-3. Summarize changes made
-4. Offer to re-push as an updated version
-
-**Sync edits back**: `llmtk gdoc pull-content "<url>" --update` overwrites original source file.
-
-**Render diagrams**: `llmtk diagram file.md` extracts and renders all diagram code blocks. Use `--inline` to replace blocks with image references.
-
-**Ingest content**: `llmtk ingest <url-or-file> -o context.md` converts external content to markdown for LLM context.
-
-## Setup
-
-`pip install llm-toolkit`. Requires `~/.llmtk/credentials.json` (Google OAuth).
-Enable Drive API + Docs API in GCP project. First run opens browser for consent.
-Diagrams require network (Kroki.io). Ingest requires network for URLs but works offline for PDFs/HTML.
+Quote URLs in shell commands. Inspect outputs before replacing sources or distributing them. For formatted documents, use the relevant artifact workflow, verify headings, lists, tables and links, and inspect a rendered result when available. Report account/access or conversion limits and distinguish text readback from visual verification. A successful upload is not proof of formatting fidelity.
