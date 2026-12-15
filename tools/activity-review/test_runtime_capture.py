@@ -2,6 +2,7 @@
 import argparse
 from datetime import datetime, timedelta, timezone
 import json
+import sqlite3
 from pathlib import Path
 import subprocess
 import sys
@@ -163,6 +164,42 @@ class RuntimeCaptureTests(unittest.TestCase):
         consume(self.settings(), event, "cursor")
         self.assertEqual(q.meta("hook-health:cursor")["received"], 2)
         self.assertEqual(q.meta("hook-health:cursor")["accepted"], 1)
+        self.assertEqual(sum(q.meta("hook-health:cursor")["reasons"].values()), 2)
+
+    def test_status_reads_existing_state_without_migration_or_provider(self):
+        self.identify()
+        database = self.root / "state/queue.sqlite"
+        before = database.read_bytes()
+        result = self.cli("status")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["hook_health"]["codex"]["received"], 1)
+        self.assertEqual(report["artifact_outcomes"], 0)
+        self.assertEqual(database.read_bytes(), before)
+        readonly = Queue(self.settings(), read_only=True)
+        self.addCleanup(readonly.close)
+        with self.assertRaises(sqlite3.OperationalError):
+            readonly.db.execute("CREATE TABLE forbidden_write(value)")
+
+    def test_status_does_not_initialize_missing_state(self):
+        result = self.cli("status")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("not initialized", result.stderr)
+        self.assertFalse((self.root / "state").exists())
+
+    def test_status_refuses_wrong_identity_and_does_not_migrate_old_schema(self):
+        q = self.queue()
+        q.close()
+        database = self.root / "state/queue.sqlite"
+        with sqlite3.connect(database) as db:
+            db.execute("DROP TABLE artifact_events")
+        before = database.read_bytes()
+        self.assertEqual(self.cli("status").returncode, 1)
+        self.assertEqual(database.read_bytes(), before)
+        self.value["owner"] = "other-user"
+        result = self.cli("status")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("another workspace", result.stderr)
 
     def test_cli_document_and_browser_handoff_are_observed_not_approved(self):
         args = ["record-outcome", "--kind", "web", "--url", "https://hub.company.example/#topics/TOPIC-1?ignored", "--account", "dev@company.example",

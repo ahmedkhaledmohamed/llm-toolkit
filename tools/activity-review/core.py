@@ -94,21 +94,38 @@ def binding_hash(settings):
 
 
 class Queue:
-    def __init__(self, settings, timeout=10):
+    def __init__(self, settings, timeout=10, read_only=False):
         self.settings, self.root = settings, Path(settings["state_directory"])
         current = self.root
         while current != current.parent:
             if current.is_symlink() or (current / ".git").exists():
                 raise ReviewError("Keep queues outside Git checkouts and symlink paths")
             current = current.parent
-        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if self.root.stat().st_mode & 0o077:
+        if not read_only:
+            self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if self.root.exists() and self.root.stat().st_mode & 0o077:
             raise ReviewError("Queue directory must have mode 0700")
         database = self.root / "queue.sqlite"
         if database.is_symlink():
             raise ReviewError("Queue database cannot be a symlink")
         if database.exists() and database.stat().st_mode & 0o077:
             raise ReviewError("Queue database must have mode 0600")
+        identity = encoded({"domain": settings["domain"], "owner": settings["owner"], "workspace": settings["workspace"]})
+        if read_only:
+            if not database.is_file():
+                raise ReviewError("Queue is not initialized; status did not create state")
+            self.db = sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=timeout)
+            self.db.row_factory = sqlite3.Row
+            try:
+                self.db.execute("PRAGMA query_only=ON")
+                self.db.execute("BEGIN")
+                row = self.db.execute("SELECT value FROM metadata WHERE key='identity'").fetchone()
+                if row is None or row[0] != identity:
+                    raise ReviewError("State directory belongs to another workspace, domain or account")
+            except Exception:
+                self.db.close()
+                raise
+            return
         previous = os.umask(0o077)
         try:
             self.db = sqlite3.connect(database, timeout=timeout)
@@ -127,7 +144,6 @@ class Queue:
                 first_observed TEXT,last_observed TEXT,observations INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS artifact_receipts(id TEXT PRIMARY KEY,event_id TEXT);
         """)
-        identity = encoded({"domain": settings["domain"], "owner": settings["owner"], "workspace": settings["workspace"]})
         with self.db:
             self.db.execute("INSERT OR IGNORE INTO metadata VALUES ('identity',?)", (identity,))
         if self.db.execute("SELECT value FROM metadata WHERE key='identity'").fetchone()[0] != identity:

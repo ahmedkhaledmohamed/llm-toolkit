@@ -135,6 +135,12 @@ Edit `llmtk/gdoc/styles.py` → `PAGE_STYLE` to change margins. Set `PAGE_STYLE 
 
 ---
 
+## Data destinations and round trips
+
+Google commands use the locally authorized Google account. For organization-controlled material, follow the organization's connector and account policy rather than substituting local OAuth. Verify the intended account before writes. Diagram rendering sends content to Kroki; URL ingestion normally sends the URL to Jina Reader. Choose an authorized local alternative for confidential material.
+
+Export collaborator changes to a new file and compare them with the current source before merging. `pull-content --update` overwrites the historical source; `diagram --inline` edits its input. Neither is a safe comparison step. Skill templates describe these boundaries; installation does not establish account identity or permission to publish.
+
 ## AI Agent Skills
 
 This toolkit includes skill files for AI coding assistants so they know how to use it.
@@ -147,7 +153,7 @@ cp -r skills/cursor/ ~/.cursor/skills/llm-toolkit/
 
 Now when you tell Cursor "make this shareable" or "push to Google Docs", it knows to use `llmtk`.
 
-### Claude CLI (Codex)
+### Codex CLI
 
 ```bash
 cp -r skills/claude-cli/ ~/.codex/skills/llm-toolkit/
